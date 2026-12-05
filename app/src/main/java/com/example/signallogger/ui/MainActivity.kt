@@ -3,27 +3,26 @@ package com.example.signallogger.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat as AndroidDateFormat
-import android.webkit.WebView
-import android.webkit.WebResourceRequest
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -35,21 +34,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.example.signallogger.R
+import com.example.signallogger.data.AppThemeMode
 import com.example.signallogger.data.LocalSignalStore
 import com.example.signallogger.data.NamedAreaSignalSummary
-import com.example.signallogger.data.signalSnapshot
+import com.example.signallogger.data.OperatorDateGroup
 import com.example.signallogger.data.SignalReading
+import com.example.signallogger.data.SignalStrengthTier
+import com.example.signallogger.data.groupReadingsByDateAndOperator
+import com.example.signallogger.data.signalSnapshot
 import com.example.signallogger.service.SignalLoggerForegroundService
 import com.example.signallogger.telephony.TelephonySignalManager
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
@@ -97,21 +101,68 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "Export failed: ${it.localizedMessage}", Toast.LENGTH_LONG).show() }
     }
 
+    private var showSettings by mutableStateOf(false)
+    private var dataVersion by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val store = LocalSignalStore(this)
+        store.pruneExpiredReadings()
         signalManager = TelephonySignalManager(this)
         hasPermissions.value = hasRequiredPermissions()
         if (hasPermissions.value) signalManager.startListening()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (showSettings) {
+                    showSettings = false
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-                SignalAtlasScreen(
-                    signalManager,
-                    hasPermissions.value,
-                    ::requestMissingPermissions,
-                    exportReadings = { exportLauncher.launch("signal-atlas-readings.csv") },
-                    exportGeoJson = { geoJsonExportLauncher.launch("signal-atlas-readings.geojson") },
-                    exportJson = { jsonExportLauncher.launch("signal-atlas-readings.json") }
-                )
+            var themeMode by remember { mutableStateOf(store.themeMode()) }
+            val isDark = when (themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            val logging by SignalLoggerForegroundService.isRunningFlow.collectAsState()
+
+            MaterialTheme(colorScheme = if (isDark) DarkColors else LightColors) {
+                if (showSettings) {
+                    SettingsScreen(
+                        store = store,
+                        granted = hasPermissions.value,
+                        loggingActive = logging,
+                        themeMode = themeMode,
+                        onBack = { showSettings = false },
+                        onRequestPermissions = ::requestMissingPermissions,
+                        onThemeModeChange = {
+                            themeMode = it
+                            store.setThemeMode(it)
+                        },
+                        onExportCsv = { exportLauncher.launch("signal-atlas-readings.csv") },
+                        onExportJson = { jsonExportLauncher.launch("signal-atlas-readings.json") },
+                        onExportGeoJson = { geoJsonExportLauncher.launch("signal-atlas-readings.geojson") },
+                        onDataChanged = { dataVersion++ },
+                    )
+                } else {
+                    SignalAtlasScreen(
+                        manager = signalManager,
+                        granted = hasPermissions.value,
+                        dataVersion = dataVersion,
+                        requestPermissions = ::requestMissingPermissions,
+                        onOpenSettings = { showSettings = true },
+                        exportReadings = { exportLauncher.launch("signal-atlas-readings.csv") },
+                        exportGeoJson = { geoJsonExportLauncher.launch("signal-atlas-readings.geojson") },
+                        exportJson = { jsonExportLauncher.launch("signal-atlas-readings.json") },
+                        onDataChanged = { dataVersion++ },
+                    )
+                }
             }
         }
     }
@@ -129,12 +180,19 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun hasRequiredPermissions() = listOf(
-        Manifest.permission.READ_PHONE_STATE, Manifest.permission.ACCESS_COARSE_LOCATION
-    ).all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+    private fun hasRequiredPermissions(): Boolean {
+        val phoneGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val locationGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return phoneGranted && locationGranted
+    }
 
     private fun requestMissingPermissions() {
-        val required = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val required = listOf(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
         val missing = required.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }.toMutableList()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             missing.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -145,13 +203,23 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SignalAtlasScreen(manager: TelephonySignalManager, granted: Boolean, requestPermissions: () -> Unit, exportReadings: () -> Unit, exportGeoJson: () -> Unit, exportJson: () -> Unit) {
+private fun SignalAtlasScreen(
+    manager: TelephonySignalManager,
+    granted: Boolean,
+    dataVersion: Int,
+    requestPermissions: () -> Unit,
+    onOpenSettings: () -> Unit,
+    exportReadings: () -> Unit,
+    exportGeoJson: () -> Unit,
+    exportJson: () -> Unit,
+    onDataChanged: () -> Unit,
+) {
     val context = LocalContext.current
     val store = remember { LocalSignalStore(context) }
     val metric by manager.currentMetric.collectAsState()
     val latest by SignalLoggerForegroundService.latestLoggedMetric.collectAsState()
-    var readings by remember { mutableStateOf(store.read().asReversed()) }
-    var areaLabels by remember { mutableStateOf(store.areaLabels()) }
+    var readings by remember(dataVersion) { mutableStateOf(store.read().asReversed()) }
+    var areaLabels by remember(dataVersion) { mutableStateOf(store.areaLabels()) }
     var editingArea by remember { mutableStateOf<String?>(null) }
     var areaLabelDraft by remember { mutableStateOf("") }
     var selectedOperator by remember { mutableStateOf("All") }
@@ -160,12 +228,27 @@ private fun SignalAtlasScreen(manager: TelephonySignalManager, granted: Boolean,
     LaunchedEffect(latest) { if (latest != null) readings = store.read().asReversed() }
     val operators = listOf("All") + readings.map { it.operatorName }.distinct()
     val filteredReadings = readings.filter { selectedOperator == "All" || it.operatorName == selectedOperator }
+    val dateSections = remember(filteredReadings) { groupReadingsByDateAndOperator(filteredReadings) }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Column {
-            Text("Signal Atlas", fontWeight = FontWeight.Bold, fontSize = 19.sp)
-            Text("PRIVATE NETWORK FIELD NOTES", fontSize = 9.sp, letterSpacing = 1.3.sp)
-        } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF123B49), titleContentColor = Color.White))
+        TopAppBar(
+            title = {
+                Column {
+                    Text("Signal Atlas", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                    Text("PRIVATE NETWORK FIELD NOTES", fontSize = 9.sp, letterSpacing = 1.3.sp)
+                }
+            },
+            actions = {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings_rounded),
+                        contentDescription = "Settings",
+                        tint = Color.White
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF123B49), titleContentColor = Color.White)
+        )
     }, containerColor = MaterialTheme.colorScheme.background) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(18.dp, 20.dp, 18.dp, 30.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
@@ -191,11 +274,8 @@ private fun SignalAtlasScreen(manager: TelephonySignalManager, granted: Boolean,
                 Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Coverage map", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        Text("Your saved readings are grouped into approximate 5 km areas. Opening the map sends the area center and your IP address to OpenStreetMap to load map tiles.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                        if (readings.isNotEmpty()) OpenStreetMapView(readings.first())
-                        else Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                            Text("Start logging to map a reading", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text("Interactive OpenStreetMap view with live GPS and signal strength color-coding.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        CoverageMapCardContent(readings = readings, hasLocationPermission = granted)
                         if (readings.isNotEmpty()) {
                             Text("Name a familiar area", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -263,7 +343,25 @@ private fun SignalAtlasScreen(manager: TelephonySignalManager, granted: Boolean,
                 }
             }
             if (filteredReadings.isEmpty()) item { Text("No readings saved for this carrier yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(filteredReadings.take(100)) { ReadingCard(it, areaLabels[it.areaCell]) }
+            dateSections.forEach { section ->
+                item(key = "header_${section.date}") {
+                    DateSectionHeader(section.date)
+                }
+                items(
+                    items = section.groups,
+                    key = { group -> "${group.date}_${group.operatorName}" }
+                ) { group ->
+                    OperatorGroupCard(
+                        group = group,
+                        areaLabels = areaLabels,
+                        onDeleteReading = { reading ->
+                            store.deleteReading(reading.timestamp)
+                            readings = store.read().asReversed()
+                            onDataChanged()
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -458,42 +556,131 @@ private fun SignalCard(operator: String, dbm: Int, network: String, granted: Boo
 }
 
 @Composable
-@SuppressLint("SetJavaScriptEnabled")
-private fun OpenStreetMapView(reading: SignalReading) {
-    val url = remember(reading.latitude, reading.longitude) {
-        val lat = reading.latitude; val lon = reading.longitude
-        "https://www.openstreetmap.org/export/embed.html?bbox=${lon - 0.025}%2C${lat - 0.015}%2C${lon + 0.025}%2C${lat + 0.015}&layer=mapnik&marker=$lat%2C$lon"
+private fun DateSectionHeader(date: LocalDate) {
+    val today = LocalDate.now()
+    val locale = LocalConfiguration.current.locales[0]
+    val formatted = remember(date, locale) { date.format(DateTimeFormatter.ofPattern("d MMM", locale)) }
+    val label = when (date) {
+        today -> "Today · $formatted"
+        today.minusDays(1) -> "Yesterday · $formatted"
+        else -> formatted
     }
-    AndroidView(modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)), factory = { ctx ->
-        WebView(ctx).apply {
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val uri = request.url
-                    val host = uri.host.orEmpty()
-                    return uri.scheme != "https" || (host != "openstreetmap.org" && !host.endsWith(".openstreetmap.org"))
-                }
-            }
-            // OpenStreetMap's interactive embed needs JavaScript; the WebView exposes no JavaScript bridge.
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.userAgentString = "${settings.userAgentString} SignalAtlas/1.0"
-            loadUrl(url)
-        }
-    }, update = { if (it.url != url) it.loadUrl(url) })
+    Text(
+        text = label,
+        color = MaterialTheme.colorScheme.onBackground,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+    )
 }
 
 @Composable
-private fun ReadingCard(reading: SignalReading, areaLabel: String?) {
+private fun OperatorGroupCard(
+    group: OperatorDateGroup,
+    areaLabels: Map<String, String>,
+    onDeleteReading: (SignalReading) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
     val locale = LocalConfiguration.current.locales[0]
-    val date = remember(reading.timestamp, locale) { SimpleDateFormat("d MMM · HH:mm", locale).format(Date(reading.timestamp)) }
-    Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.fillMaxWidth().padding(15.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(reading.operatorName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-                Text("${reading.networkType} · Approx. area ${areaLabel ?: reading.areaCell}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                Text(date, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+    val tier = SignalStrengthTier.fromDbm(group.avgDbm)
+    val countLabel = if (group.readings.size == 1) "1 recording" else "${group.readings.size} recordings"
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(group.operatorName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = group.primaryNetworkType,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        "$countLabel · Tap to ${if (expanded) "collapse" else "inspect"}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "Avg ${group.avgDbm} dBm",
+                        color = Color(tier.colorHex),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
             }
-            Text("${reading.signalStrengthDbm} dBm", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    group.readings.forEach { reading ->
+                        val timeStr = remember(reading.timestamp, locale) {
+                            SimpleDateFormat("HH:mm:ss", locale).format(Date(reading.timestamp))
+                        }
+                        val readingTier = SignalStrengthTier.fromDbm(reading.signalStrengthDbm)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "$timeStr · ${reading.networkType}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "Area ${areaLabels[reading.areaCell] ?: reading.areaCell}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                "${reading.signalStrengthDbm} dBm",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(readingTier.colorHex),
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                            IconButton(
+                                onClick = { onDeleteReading(reading) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_delete_rounded),
+                                    contentDescription = "Delete reading",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,7 @@
+Signal Atlas records cellular signal strength and approximate ~5 km area cells locally on your device.
+
+Features:
+- Live reception quality badge and signal strength in dBm.
+- Network & signal analytics card with strongest/average/weakest dBm and 5G/4G breakdown.
+- Export readings as CSV, JSON, or GeoJSON (exact GPS location excluded).
+- OpenStreetMap coverage preview for approximate 5 km areas.

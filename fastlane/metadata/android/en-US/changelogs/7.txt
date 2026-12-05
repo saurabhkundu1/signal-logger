@@ -1,0 +1,1 @@
+- Fixed NetworkAnalyticsCard empty state and guarded percentage division by zero.

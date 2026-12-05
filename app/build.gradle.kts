@@ -38,6 +38,11 @@ android {
         warningsAsErrors = true
         disable += listOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
     }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 kotlin {
@@ -57,6 +62,7 @@ dependencies {
 
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.osmdroid.android)
 
     testImplementation(libs.junit)
 

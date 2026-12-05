@@ -22,25 +22,42 @@ class AreaCellProvider(private val context: Context) {
     var currentMapCenter: Pair<Double, Double>? = null
         private set
 
+    @Volatile
+    var currentExactLocation: Pair<Double, Double>? = null
+        private set
+
     private val listener = LocationListener { updateLocation(it) }
 
     private fun updateLocation(location: Location) {
         val cell = GeoCell.encode(location)
         currentAreaCell = cell
         currentMapCenter = GeoCell.center(cell)
+        currentExactLocation = location.latitude to location.longitude
     }
 
     fun start() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        ) return
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse && !hasFine) return
 
         try {
-            locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+            val provider = if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                LocationManager.GPS_PROVIDER
+            } else {
+                LocationManager.NETWORK_PROVIDER
+            }
+            locationManager.getLastKnownLocation(provider)?.let {
                 if (System.currentTimeMillis() - it.time < MAX_LOCATION_AGE_MS) updateLocation(it)
             }
+            if (currentExactLocation == null) {
+                locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
+                    if (System.currentTimeMillis() - it.time < MAX_LOCATION_AGE_MS) updateLocation(it)
+                }
+            }
             locationManager.requestLocationUpdates(
-                LocationManager.NETWORK_PROVIDER,
+                provider,
                 LOCATION_INTERVAL_MS,
                 LOCATION_DISTANCE_METERS,
                 listener,
@@ -49,9 +66,11 @@ class AreaCellProvider(private val context: Context) {
         } catch (_: SecurityException) {
             currentAreaCell = null
             currentMapCenter = null
+            currentExactLocation = null
         } catch (_: IllegalArgumentException) {
             currentAreaCell = null
             currentMapCenter = null
+            currentExactLocation = null
         }
     }
 
@@ -65,8 +84,8 @@ class AreaCellProvider(private val context: Context) {
 
     companion object {
         private const val MAX_LOCATION_AGE_MS = 30 * 60 * 1000L
-        private const val LOCATION_INTERVAL_MS = 60_000L
-        private const val LOCATION_DISTANCE_METERS = 100f
+        private const val LOCATION_INTERVAL_MS = 10_000L
+        private const val LOCATION_DISTANCE_METERS = 10f
     }
 }
 

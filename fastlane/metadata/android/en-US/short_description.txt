@@ -1,0 +1,1 @@
+Record local cellular signal history and view approximate-area maps.

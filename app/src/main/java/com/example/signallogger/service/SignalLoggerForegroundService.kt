@@ -6,10 +6,13 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.location.Location
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import com.example.signallogger.data.SignalMetricDto
+import com.example.signallogger.data.LocationPrecision
 import com.example.signallogger.data.LocalSignalStore
+import com.example.signallogger.data.RecordingInterval
+import com.example.signallogger.data.SignalMetricDto
 import com.example.signallogger.data.SignalReading
 import com.example.signallogger.location.AreaCellProvider
 import com.example.signallogger.telephony.TelephonySignalManager
@@ -54,17 +57,49 @@ class SignalLoggerForegroundService : Service() {
         return START_STICKY
     }
 
+    private var lastLoggedCoords: Pair<Double, Double>? = null
+
     private fun startTelemetryLoggingLoop(): Job = serviceScope.launch {
         while (isActive) {
-            val areaCell = areaCellProvider.currentAreaCell
-            val center = areaCellProvider.currentMapCenter
-            if (areaCell != null && center != null) {
-                val metric = telephonySignalManager.fetchCurrentMetricNow().copy(areaCell = areaCell)
-                signalStore.append(SignalReading(metric.operatorName, metric.networkType,
-                    metric.signalStrengthDbm, areaCell, center.first, center.second, metric.timestamp))
-                _latestLoggedMetric.value = metric
+            val interval = signalStore.recordingInterval()
+            if (interval != RecordingInterval.MANUAL) {
+                val areaCell = areaCellProvider.currentAreaCell
+                val center = areaCellProvider.currentMapCenter
+                val exact = areaCellProvider.currentExactLocation
+                val chosenCoords = when (signalStore.locationPrecision()) {
+                    LocationPrecision.EXACT_GPS -> exact ?: center
+                    LocationPrecision.APPROXIMATE -> center
+                }
+                if (areaCell != null && chosenCoords != null) {
+                    val minDist = signalStore.minDistanceFilter().meters
+                    val prev = lastLoggedCoords
+                    val shouldLog = if (minDist <= 0 || prev == null) {
+                        true
+                    } else {
+                        val results = FloatArray(1)
+                        Location.distanceBetween(prev.first, prev.second, chosenCoords.first, chosenCoords.second, results)
+                        results[0] >= minDist
+                    }
+                    if (shouldLog) {
+                        val metric = telephonySignalManager.fetchCurrentMetricNow().copy(areaCell = areaCell)
+                        signalStore.append(
+                            SignalReading(
+                                metric.operatorName,
+                                metric.networkType,
+                                metric.signalStrengthDbm,
+                                areaCell,
+                                chosenCoords.first,
+                                chosenCoords.second,
+                                metric.timestamp
+                            )
+                        )
+                        lastLoggedCoords = chosenCoords
+                        _latestLoggedMetric.value = metric
+                    }
+                }
             }
-            delay(60_000)
+            val delaySec = interval.seconds.coerceAtLeast(15)
+            delay(delaySec * 1000L)
         }
     }
 
