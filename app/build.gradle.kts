@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.signallogger"
+    namespace = "com.applify.signalatlas"
     compileSdk = 37
 
     defaultConfig {
@@ -20,7 +20,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

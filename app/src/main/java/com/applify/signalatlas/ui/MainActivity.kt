@@ -1,6 +1,8 @@
-package com.example.signallogger.ui
+package com.applify.signalatlas.ui
 
 import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -41,33 +43,79 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.signallogger.R
-import com.example.signallogger.data.AppThemeMode
-import com.example.signallogger.data.LocalSignalStore
-import com.example.signallogger.data.NamedAreaSignalSummary
-import com.example.signallogger.data.OperatorDateGroup
-import com.example.signallogger.data.SignalReading
-import com.example.signallogger.data.SignalStrengthTier
-import com.example.signallogger.data.groupReadingsByDateAndOperator
-import com.example.signallogger.data.signalSnapshot
-import com.example.signallogger.service.SignalLoggerForegroundService
-import com.example.signallogger.telephony.TelephonySignalManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.applify.signalatlas.R
+import com.applify.signalatlas.data.AppThemeMode
+import com.applify.signalatlas.data.LocalSignalStore
+import com.applify.signalatlas.data.NamedAreaSignalSummary
+import com.applify.signalatlas.data.OperatorDateGroup
+import com.applify.signalatlas.data.SignalReading
+import com.applify.signalatlas.data.SignalStrengthTier
+import com.applify.signalatlas.data.groupReadingsByDateAndOperator
+import com.applify.signalatlas.data.signalSnapshot
+import com.applify.signalatlas.service.SignalLoggerForegroundService
+import com.applify.signalatlas.telephony.TelephonySignalManager
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
-private val LightColors = lightColorScheme(primary = Color(0xFF126875), onPrimary = Color.White,
-    primaryContainer = Color(0xFFD8F0F2), onPrimaryContainer = Color(0xFF123B42),
-    secondary = Color(0xFFE1A36D), background = Color(0xFFF3F7F8), onBackground = Color(0xFF172D33),
-    surface = Color.White, onSurface = Color(0xFF172D33), surfaceVariant = Color(0xFFE7EFF0),
-    onSurfaceVariant = Color(0xFF5A7076))
-private val DarkColors = darkColorScheme(primary = Color(0xFF78D1D8), onPrimary = Color(0xFF073A40),
-    primaryContainer = Color(0xFF16464D), onPrimaryContainer = Color(0xFFD6F5F6),
-    secondary = Color(0xFFF0B47F), background = Color(0xFF101B20), onBackground = Color(0xFFE5F0F1),
-    surface = Color(0xFF17262C), onSurface = Color(0xFFE5F0F1), surfaceVariant = Color(0xFF22363D),
-    onSurfaceVariant = Color(0xFFB1C5C8))
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF006874),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF9EEFFD),
+    onPrimaryContainer = Color(0xFF001F24),
+    secondary = Color(0xFF4A6267),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCDE7EC),
+    onSecondaryContainer = Color(0xFF051F23),
+    tertiary = Color(0xFF525E7D),
+    tertiaryContainer = Color(0xFFDAE2FF),
+    onTertiaryContainer = Color(0xFF0E1B37),
+    background = Color(0xFFF5FAFB),
+    onBackground = Color(0xFF171D1E),
+    surface = Color(0xFFF5FAFB),
+    onSurface = Color(0xFF171D1E),
+    surfaceVariant = Color(0xFFDBE4E6),
+    onSurfaceVariant = Color(0xFF3F484A),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFEFF5F6),
+    surfaceContainer = Color(0xFFE9EFF0),
+    surfaceContainerHigh = Color(0xFFE3E9EA),
+    surfaceContainerHighest = Color(0xFFDEE3E5),
+    outline = Color(0xFF6F797A),
+    outlineVariant = Color(0xFFBFC8CA),
+)
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF82D3E0),
+    onPrimary = Color(0xFF00363D),
+    primaryContainer = Color(0xFF004F58),
+    onPrimaryContainer = Color(0xFF9EEFFD),
+    secondary = Color(0xFFB1CBD0),
+    onSecondary = Color(0xFF1C3438),
+    secondaryContainer = Color(0xFF334B4F),
+    onSecondaryContainer = Color(0xFFCDE7EC),
+    tertiary = Color(0xFFBAC6EA),
+    tertiaryContainer = Color(0xFF3B4664),
+    onTertiaryContainer = Color(0xFFDAE2FF),
+    background = Color(0xFF0E1415),
+    onBackground = Color(0xFFDEE3E5),
+    surface = Color(0xFF0E1415),
+    onSurface = Color(0xFFDEE3E5),
+    surfaceVariant = Color(0xFF3F484A),
+    onSurfaceVariant = Color(0xFFBFC8CA),
+    surfaceContainerLowest = Color(0xFF090F10),
+    surfaceContainerLow = Color(0xFF171D1E),
+    surfaceContainer = Color(0xFF1B2122),
+    surfaceContainerHigh = Color(0xFF252B2C),
+    surfaceContainerHighest = Color(0xFF303637),
+    outline = Color(0xFF899294),
+    outlineVariant = Color(0xFF3F484A),
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var signalManager: TelephonySignalManager
@@ -78,27 +126,40 @@ class MainActivity : ComponentActivity() {
     }
     private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(LocalSignalStore(this).toCsv()) }
-                ?: error("Could not open the selected file")
-        }.onSuccess { Toast.makeText(this, "Signal history exported", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(this, "Export failed: ${it.localizedMessage}", Toast.LENGTH_LONG).show() }
+        exportTextAsync(uri, { LocalSignalStore(this).toCsv() }, "Signal history exported")
     }
     private val geoJsonExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/geo+json")) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(LocalSignalStore(this).toGeoJson()) }
-                ?: error("Could not open the selected file")
-        }.onSuccess { Toast.makeText(this, "Signal map exported", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(this, "Export failed: ${it.localizedMessage}", Toast.LENGTH_LONG).show() }
+        exportTextAsync(uri, { LocalSignalStore(this).toGeoJson() }, "Signal map exported")
     }
     private val jsonExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(LocalSignalStore(this).toJson()) }
-                ?: error("Could not open the selected file")
-        }.onSuccess { Toast.makeText(this, "Signal history exported as JSON", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(this, "Export failed: ${it.localizedMessage}", Toast.LENGTH_LONG).show() }
+        exportTextAsync(uri, { LocalSignalStore(this).toJson() }, "Signal history exported as JSON")
+    }
+
+    private fun exportTextAsync(
+        uri: Uri,
+        buildPayload: () -> String,
+        successMessage: String
+    ) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val payload = buildPayload()
+                val stream = contentResolver.openOutputStream(uri)
+                    ?: error("Could not open the selected file")
+                stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    writer.write(payload)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val msg = if (result.isSuccess) {
+                    successMessage
+                } else {
+                    "Export failed: ${result.exceptionOrNull()?.localizedMessage ?: "I/O error"}"
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private var showSettings by mutableStateOf(false)
@@ -106,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showSettings = savedInstanceState?.getBoolean(KEY_SHOW_SETTINGS) ?: false
         val store = LocalSignalStore(this)
         store.pruneExpiredReadings()
         signalManager = TelephonySignalManager(this)
@@ -132,7 +194,13 @@ class MainActivity : ComponentActivity() {
             }
             val logging by SignalLoggerForegroundService.isRunningFlow.collectAsState()
 
-            MaterialTheme(colorScheme = if (isDark) DarkColors else LightColors) {
+            val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val context = LocalContext.current
+                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (isDark) DarkColors else LightColors
+            }
+            MaterialTheme(colorScheme = colorScheme) {
                 if (showSettings) {
                     SettingsScreen(
                         store = store,
@@ -167,6 +235,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SHOW_SETTINGS, showSettings)
+    }
+
     override fun onResume() {
         super.onResume()
         if (::signalManager.isInitialized) {
@@ -175,9 +248,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        if (::signalManager.isInitialized) signalManager.stopListening()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         if (::signalManager.isInitialized) signalManager.stopListening()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val KEY_SHOW_SETTINGS = "show_settings"
     }
 
     private fun hasRequiredPermissions(): Boolean {
@@ -198,6 +280,25 @@ class MainActivity : ComponentActivity() {
             missing.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+    }
+}
+
+internal fun startLoggerServiceSafely(context: Context, intent: Intent): Boolean {
+    return try {
+        ContextCompat.startForegroundService(context, intent)
+        true
+    } catch (_: SecurityException) {
+        Toast.makeText(context, "Location permission required to start logging", Toast.LENGTH_SHORT).show()
+        false
+    } catch (e: IllegalStateException) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            e is ForegroundServiceStartNotAllowedException
+        ) {
+            Toast.makeText(context, "Cannot start background logging right now", Toast.LENGTH_SHORT).show()
+            false
+        } else {
+            throw e
+        }
     }
 }
 
@@ -300,13 +401,13 @@ private fun SignalAtlasScreen(
                 Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("On-device logging", fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                        Text("Records signal strength and an approximate area once per minute. No account or reporting server is used.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Text("Logs signal readings (${store.recordingInterval().label}). No account or reporting server is used.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         Button(onClick = {
                             if (!granted) requestPermissions()
                             else {
                                 val intent = Intent(context, SignalLoggerForegroundService::class.java)
                                 if (logging) context.stopService(intent)
-                                else context.startForegroundService(intent)
+                                else startLoggerServiceSafely(context, intent)
                             }
                         }, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)) {
                             Text(if (!granted) "Allow signal and location" else if (logging) "Stop saving readings" else "Start saving readings", fontWeight = FontWeight.Bold)
@@ -329,9 +430,9 @@ private fun SignalAtlasScreen(
                         OutlinedButton(onClick = exportReadings, modifier = Modifier.fillMaxWidth()) { Text("Export all readings as CSV") }
                         Text("CSV includes time, carrier, network type and signal strength; it excludes location data.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         OutlinedButton(onClick = exportJson, modifier = Modifier.fillMaxWidth()) { Text("Export all readings as JSON") }
-                        Text("JSON includes structured schema with timestamps, carrier, network type, and signal dBm.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text("JSON export includes timestamps, carrier, network type, signal dBm, and approximate 5 km area cell.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         OutlinedButton(onClick = exportGeoJson, modifier = Modifier.fillMaxWidth()) { Text("Export mapped readings as GeoJSON") }
-                        Text("GeoJSON includes approximate area coordinates, carrier, network type and signal strength.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text("GeoJSON export includes coordinates (exact GPS coordinates when Exact GPS precision is selected).", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                     }
                 }
             }
@@ -524,11 +625,17 @@ private fun SignalCard(operator: String, dbm: Int, network: String, granted: Boo
             Text("LIVE READING", color = Color(0xFFB9DFDF), fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
             Text(if (granted) operator else "Permission needed", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (granted) "$dbm" else "—", color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (granted && dbm != TelephonySignalManager.UNAVAILABLE_DBM) "$dbm" else "—",
+                    color = Color.White,
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Text(" dBm · ${if (granted) network else "cellular"}", color = Color(0xFFD2E8E8), modifier = Modifier.padding(bottom = 7.dp))
             }
             if (granted) {
                 val (qualityLabel, qualityColor) = when {
+                    dbm == TelephonySignalManager.UNAVAILABLE_DBM -> "● Unavailable" to Color(0xFFD2E8E8)
                     dbm >= -85 -> "● Excellent Reception" to Color(0xFF34D399)
                     dbm >= -95 -> "● Good Reception" to Color(0xFF6EE7B7)
                     dbm >= -105 -> "● Fair Reception" to Color(0xFFFBBF24)

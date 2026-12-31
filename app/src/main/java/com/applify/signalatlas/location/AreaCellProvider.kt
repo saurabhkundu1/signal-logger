@@ -1,4 +1,4 @@
-package com.example.signallogger.location
+package com.applify.signalatlas.location
 
 import android.Manifest
 import android.content.Context
@@ -8,6 +8,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.applify.signalatlas.data.LocationPrecision
 import java.util.Locale
 
 /** Collects only a coarse, approximately 5 km grid cell; exact coordinates never leave the phone. */
@@ -36,29 +37,50 @@ class AreaCellProvider(private val context: Context) {
     }
 
     fun start() {
+        start(LocationPrecision.APPROXIMATE, DEFAULT_INTERVAL_MS)
+    }
+
+    fun start(precision: LocationPrecision, intervalMs: Long) {
+        if (intervalMs <= 0L) {
+            stop()
+            return
+        }
         val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-        if (!hasCoarse && !hasFine) return
+        if (!hasCoarse && !hasFine) {
+            stop()
+            return
+        }
+
+        val provider = when {
+            precision == LocationPrecision.EXACT_GPS && hasFine && isProviderEnabledSafe(LocationManager.GPS_PROVIDER) ->
+                LocationManager.GPS_PROVIDER
+            isProviderEnabledSafe(LocationManager.NETWORK_PROVIDER) ->
+                LocationManager.NETWORK_PROVIDER
+            isProviderEnabledSafe(LocationManager.PASSIVE_PROVIDER) ->
+                LocationManager.PASSIVE_PROVIDER
+            else -> {
+                stop()
+                return
+            }
+        }
+        val minTimeMs = intervalMs.coerceAtLeast(LOCATION_INTERVAL_MS)
+        stop()
 
         try {
-            val provider = if (hasFine && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                LocationManager.GPS_PROVIDER
-            } else {
-                LocationManager.NETWORK_PROVIDER
-            }
             locationManager.getLastKnownLocation(provider)?.let {
                 if (System.currentTimeMillis() - it.time < MAX_LOCATION_AGE_MS) updateLocation(it)
             }
-            if (currentExactLocation == null) {
+            if (currentExactLocation == null && isProviderEnabledSafe(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let {
                     if (System.currentTimeMillis() - it.time < MAX_LOCATION_AGE_MS) updateLocation(it)
                 }
             }
             locationManager.requestLocationUpdates(
                 provider,
-                LOCATION_INTERVAL_MS,
+                minTimeMs,
                 LOCATION_DISTANCE_METERS,
                 listener,
                 Looper.getMainLooper()
@@ -74,6 +96,9 @@ class AreaCellProvider(private val context: Context) {
         }
     }
 
+    private fun isProviderEnabledSafe(provider: String): Boolean =
+        runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+
     fun stop() {
         try {
             locationManager.removeUpdates(listener)
@@ -84,8 +109,9 @@ class AreaCellProvider(private val context: Context) {
 
     companion object {
         private const val MAX_LOCATION_AGE_MS = 30 * 60 * 1000L
-        private const val LOCATION_INTERVAL_MS = 10_000L
-        private const val LOCATION_DISTANCE_METERS = 10f
+        private const val LOCATION_INTERVAL_MS = 15_000L
+        private const val DEFAULT_INTERVAL_MS = 60_000L
+        private const val LOCATION_DISTANCE_METERS = 0f
     }
 }
 

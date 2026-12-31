@@ -63,7 +63,8 @@ jobs:
           chmod 600 "$KEYSTORE"
           trap 'rm -f "$KEYSTORE"' EXIT
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          "$SDK_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" "$RUNNER_TEMP/aligned.apk"
+          "$SDK_TOOLS/zipalign" -f -P 16 4 "$UNSIGNED_APK" "$RUNNER_TEMP/aligned.apk"
+          "$SDK_TOOLS/zipalign" -c -P 16 4 "$RUNNER_TEMP/aligned.apk"
           if ! "$SDK_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$APK" "$RUNNER_TEMP/aligned.apk"; then

@@ -1,4 +1,4 @@
-package com.example.signallogger.ui
+package com.applify.signalatlas.ui
 
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,15 +54,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.signallogger.R
-import com.example.signallogger.data.AppThemeMode
-import com.example.signallogger.data.LocalSignalStore
-import com.example.signallogger.data.LocationPrecision
-import com.example.signallogger.data.MinDistanceFilter
-import com.example.signallogger.data.RecordingInterval
-import com.example.signallogger.data.RetentionPeriod
-import com.example.signallogger.data.SignalStrengthTier
-import com.example.signallogger.service.SignalLoggerForegroundService
+import com.applify.signalatlas.R
+import com.applify.signalatlas.data.AppThemeMode
+import com.applify.signalatlas.data.LocalSignalStore
+import com.applify.signalatlas.data.LocationPrecision
+import com.applify.signalatlas.data.MinDistanceFilter
+import com.applify.signalatlas.data.RecordingInterval
+import com.applify.signalatlas.data.RetentionPeriod
+import com.applify.signalatlas.data.SignalStrengthTier
+import com.applify.signalatlas.service.SignalLoggerForegroundService
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,11 +86,11 @@ fun SettingsScreen(
     var retention by remember { mutableStateOf(store.retentionPeriod()) }
     var areaLabels by remember { mutableStateOf(store.areaLabels()) }
 
-    var showIntervalDialog by remember { mutableStateOf(false) }
-    var showDistanceDialog by remember { mutableStateOf(false) }
-    var showPrecisionDialog by remember { mutableStateOf(false) }
-    var showRetentionDialog by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
+    var showIntervalDialog by rememberSaveable { mutableStateOf(false) }
+    var showDistanceDialog by rememberSaveable { mutableStateOf(false) }
+    var showPrecisionDialog by rememberSaveable { mutableStateOf(false) }
+    var showRetentionDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
     var editingArea by remember { mutableStateOf<String?>(null) }
     var areaDraft by remember { mutableStateOf("") }
 
@@ -145,7 +146,7 @@ fun SettingsScreen(
                             } else {
                                 store.setAutoRecordingEnabled(enable)
                                 val intent = Intent(context, SignalLoggerForegroundService::class.java)
-                                if (enable) context.startForegroundService(intent)
+                                if (enable) startLoggerServiceSafely(context, intent)
                                 else context.stopService(intent)
                             }
                         }

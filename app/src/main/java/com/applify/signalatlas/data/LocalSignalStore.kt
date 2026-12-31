@@ -1,7 +1,8 @@
-package com.example.signallogger.data
+package com.applify.signalatlas.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -94,9 +95,8 @@ class LocalSignalStore(context: Context) {
     private val settingsPrefs = context.getSharedPreferences("signal_atlas_settings", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Synchronized
     @SuppressLint("UseKtx")
-    fun append(reading: SignalReading) {
+    fun append(reading: SignalReading) = synchronized(storeLock) {
         val items = pruneByRetention(read()).toMutableList().apply {
             add(reading)
             if (size > 2000) removeAt(0)
@@ -107,30 +107,37 @@ class LocalSignalStore(context: Context) {
         }
     }
 
-    @Synchronized
-    fun read(): List<SignalReading> = runCatching {
-        json.decodeFromString<List<SignalReading>>(preferences.getString(KEY, "[]") ?: "[]")
-    }.getOrDefault(emptyList())
+    fun read(): List<SignalReading> = synchronized(storeLock) {
+        val raw = preferences.getString(KEY, null)
+        if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            try {
+                json.decodeFromString<List<SignalReading>>(raw)
+            } catch (e: Exception) {
+                Log.w(TAG, "Corrupt readings JSON backed up: ${e.javaClass.simpleName}")
+                preferences.edit { putString(KEY_CORRUPTED_BACKUP, raw) }
+                emptyList()
+            }
+        }
+    }
 
-    @Synchronized
     @SuppressLint("UseKtx")
-    fun deleteReading(timestamp: Long) {
+    fun deleteReading(timestamp: Long) = synchronized(storeLock) {
         val items = read().filterNot { it.timestamp == timestamp }
         check(preferences.edit().putString(KEY, json.encodeToString(items)).commit()) {
             "Could not delete reading"
         }
     }
 
-    @Synchronized
     @SuppressLint("UseKtx")
-    fun clearAllReadings() {
+    fun clearAllReadings() = synchronized(storeLock) {
         check(preferences.edit().remove(KEY).commit()) {
             "Could not clear readings"
         }
     }
 
-    @Synchronized
-    fun pruneExpiredReadings() {
+    fun pruneExpiredReadings() = synchronized(storeLock) {
         val current = read()
         val pruned = pruneByRetention(current)
         if (pruned.size != current.size) {
@@ -145,25 +152,25 @@ class LocalSignalStore(context: Context) {
         return items.filter { it.timestamp >= cutoff }
     }
 
-    @Synchronized
-    fun areaLabels(): Map<String, String> = runCatching {
-        json.decodeFromString<Map<String, String>>(preferences.getString(AREA_LABELS_KEY, "{}") ?: "{}")
-    }.getOrDefault(emptyMap())
-
-    @Synchronized
-    fun namedAreaSummaries(): List<NamedAreaSignalSummary> {
-        val now = System.currentTimeMillis()
-        return summarizeNamedAreas(read(), areaLabels(), now)
+    fun areaLabels(): Map<String, String> = synchronized(storeLock) {
+        runCatching {
+            json.decodeFromString<Map<String, String>>(preferences.getString(AREA_LABELS_KEY, "{}") ?: "{}")
+        }.getOrDefault(emptyMap())
     }
 
-    @Synchronized
+    fun namedAreaSummaries(): List<NamedAreaSignalSummary> = synchronized(storeLock) {
+        val now = System.currentTimeMillis()
+        summarizeNamedAreas(read(), areaLabels(), now)
+    }
+
     @SuppressLint("UseKtx")
-    fun setAreaLabel(areaCell: String, label: String) {
-        require(areaCell.length == 5)
+    fun setAreaLabel(areaCell: String, label: String) = synchronized(storeLock) {
+        val normalizedCell = areaCell.trim()
+        if (normalizedCell.length != 5) return@synchronized
         val labels = areaLabels().toMutableMap()
         // shortcut: area names stop at 32 characters, raise the limit if users need longer labels.
         val name = label.trim().take(32)
-        if (name.isEmpty()) labels.remove(areaCell) else labels[areaCell] = name
+        if (name.isEmpty()) labels.remove(normalizedCell) else labels[normalizedCell] = name
         check(preferences.edit().putString(AREA_LABELS_KEY, json.encodeToString(labels)).commit()) {
             "Could not save area name locally"
         }
@@ -233,7 +240,10 @@ class LocalSignalStore(context: Context) {
     )).toString()
 
     companion object {
+        private const val TAG = "LocalSignalStore"
         private const val KEY = "readings"
+        private const val KEY_CORRUPTED_BACKUP = "readings_corrupted_backup"
+        private val storeLock = Any()
         private const val AREA_LABELS_KEY = "area_labels"
         private const val KEY_AUTO_RECORDING = "auto_recording"
         private const val KEY_RECORDING_INTERVAL = "recording_interval_sec"

@@ -1,4 +1,4 @@
-package com.example.signallogger.data
+package com.applify.signalatlas.data
 
 internal fun signalReadingsCsv(readings: List<SignalReading>): String = buildString {
     appendLine("timestamp,operator,network_type,signal_dbm")

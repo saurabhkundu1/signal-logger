@@ -1,6 +1,6 @@
 @file:Suppress("DEPRECATION")
 
-package com.example.signallogger.telephony
+package com.applify.signalatlas.telephony
 
 import android.content.Context
 import android.content.pm.PackageManager
@@ -11,7 +11,7 @@ import android.telephony.SignalStrength
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
-import com.example.signallogger.data.SignalMetricDto
+import com.applify.signalatlas.data.SignalMetricDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +21,7 @@ class TelephonySignalManager(private val context: Context) {
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
 
     private val _currentMetric = MutableStateFlow(
-        SignalMetricDto(operatorName = "Unknown Operator", signalStrengthDbm = -85, signalLevel = 3, networkType = "Cellular")
+        SignalMetricDto(operatorName = "Unknown Operator", signalStrengthDbm = UNAVAILABLE_DBM, signalLevel = 0, networkType = "Cellular")
     )
     val currentMetric: StateFlow<SignalMetricDto> = _currentMetric.asStateFlow()
 
@@ -128,7 +128,7 @@ class TelephonySignalManager(private val context: Context) {
 
     private fun getCountryIsoInternal(): String {
         val iso = telephonyManager.networkCountryIso
-        return if (!iso.isNullOrEmpty()) iso.uppercase() else "US"
+        return if (!iso.isNullOrEmpty()) iso.uppercase() else ""
     }
 
     private fun getDataStateInternal(): String {
@@ -181,17 +181,21 @@ class TelephonySignalManager(private val context: Context) {
     private fun extractDbm(signalStrength: SignalStrength): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val cellSignals = signalStrength.cellSignalStrengths
-            cellSignals.firstOrNull { it.dbm != CellInfo.UNAVAILABLE }?.let {
+            cellSignals.firstOrNull { it.dbm != CellInfo.UNAVAILABLE && it.dbm in -160..-1 }?.let {
                 return it.dbm
             }
         }
-        return -85
+        return UNAVAILABLE_DBM
     }
 
     private fun extractLevel(signalStrength: SignalStrength): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return signalStrength.level
         }
-        return 3
+        return 0
+    }
+
+    companion object {
+        const val UNAVAILABLE_DBM: Int = Int.MIN_VALUE
     }
 }

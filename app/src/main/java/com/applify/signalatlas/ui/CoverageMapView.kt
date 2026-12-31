@@ -1,4 +1,4 @@
-package com.example.signallogger.ui
+package com.applify.signalatlas.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -51,9 +51,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.signallogger.R
-import com.example.signallogger.data.SignalReading
-import com.example.signallogger.data.SignalStrengthTier
+import com.applify.signalatlas.R
+import com.applify.signalatlas.data.SignalReading
+import com.applify.signalatlas.data.SignalStrengthTier
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -204,7 +204,7 @@ private fun InteractiveOsmMap(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val config = Configuration.getInstance()
-                config.userAgentValue = ctx.packageName
+                config.userAgentValue = "${ctx.packageName}/1.4.2 (Android)"
                 val osmBase = File(ctx.cacheDir, "osmdroid")
                 config.osmdroidBasePath = osmBase
                 config.osmdroidTileCache = File(osmBase, "tiles")
@@ -240,37 +240,73 @@ private fun InteractiveOsmMap(
                 }
             },
             update = { mapView ->
-                val myLoc = locationOverlayRef
-                mapView.overlays.clear()
+                val prev = mapView.tag as? MapRenderState
+                val readingsCount = readings.size
+                val lastTimestamp = readings.lastOrNull()?.timestamp
+                val readingsHash = readings.hashCode()
 
-                val recent = readings.take(300)
-                recent.forEach { reading ->
-                    val tier = SignalStrengthTier.fromDbm(reading.signalStrengthDbm)
-                    val baseColor = tier.colorHex.toInt()
-                    val point = GeoPoint(reading.latitude, reading.longitude)
-
-                    val circle = Polygon(mapView).apply {
-                        points = Polygon.pointsAsCircle(point, 65.0)
-                        fillPaint.color = (baseColor and 0x00FFFFFF) or 0x44000000
-                        outlinePaint.color = (baseColor and 0x00FFFFFF) or 0xAA000000.toInt()
-                        outlinePaint.strokeWidth = 2f
+                var myLoc = locationOverlayRef
+                if (hasLocationPermission && myLoc == null) {
+                    myLoc = MyLocationNewOverlay(GpsMyLocationProvider(mapView.context), mapView).apply {
+                        enableMyLocation()
                     }
-                    mapView.overlays.add(circle)
-
-                    val marker = Marker(mapView).apply {
-                        position = point
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = markerDrawables[tier]
-                        setOnMarkerClickListener { _, _ ->
-                            selectedReading = reading
-                            true
-                        }
-                    }
-                    mapView.overlays.add(marker)
+                    locationOverlayRef = myLoc
+                } else if (!hasLocationPermission && myLoc != null) {
+                    myLoc.disableMyLocation()
+                    mapView.overlays.remove(myLoc)
+                    locationOverlayRef = null
+                    myLoc = null
                 }
 
-                if (myLoc != null) {
+                val readingsChanged = prev == null ||
+                    prev.readingsCount != readingsCount ||
+                    prev.lastTimestamp != lastTimestamp ||
+                    prev.readingsHash != readingsHash
+                val permissionChanged = prev == null || prev.hasLocationPermission != hasLocationPermission
+
+                val recent = readings.take(300)
+                if (readingsChanged) {
+                    mapView.overlays.removeAll { it !== myLoc }
+
+                    recent.forEach { reading ->
+                        val tier = SignalStrengthTier.fromDbm(reading.signalStrengthDbm)
+                        val baseColor = tier.colorHex.toInt()
+                        val point = GeoPoint(reading.latitude, reading.longitude)
+
+                        val circle = Polygon(mapView).apply {
+                            points = Polygon.pointsAsCircle(point, 65.0)
+                            fillPaint.color = (baseColor and 0x00FFFFFF) or 0x44000000
+                            outlinePaint.color = (baseColor and 0x00FFFFFF) or 0xAA000000.toInt()
+                            outlinePaint.strokeWidth = 2f
+                        }
+                        mapView.overlays.add(circle)
+
+                        val marker = Marker(mapView).apply {
+                            position = point
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            icon = markerDrawables[tier]
+                            setOnMarkerClickListener { _, _ ->
+                                selectedReading = reading
+                                true
+                            }
+                        }
+                        mapView.overlays.add(marker)
+                    }
+
+                    if (myLoc != null && !mapView.overlays.contains(myLoc)) {
+                        mapView.overlays.add(myLoc)
+                    }
+                } else if (permissionChanged && myLoc != null && !mapView.overlays.contains(myLoc)) {
                     mapView.overlays.add(myLoc)
+                }
+
+                if (readingsChanged || permissionChanged) {
+                    mapView.tag = MapRenderState(
+                        readingsCount = readingsCount,
+                        lastTimestamp = lastTimestamp,
+                        readingsHash = readingsHash,
+                        hasLocationPermission = hasLocationPermission
+                    )
                 }
 
                 if (!hasCenteredInitially) {
@@ -420,3 +456,10 @@ private fun createColoredMarkerDrawable(context: Context, colorInt: Int): Bitmap
     canvas.drawCircle(cx, cy, (radius - 2.5f * density / 2f).coerceAtLeast(4f), fillPaint)
     return bitmap.toDrawable(context.resources)
 }
+
+private data class MapRenderState(
+    val readingsCount: Int,
+    val lastTimestamp: Long?,
+    val readingsHash: Int,
+    val hasLocationPermission: Boolean
+)

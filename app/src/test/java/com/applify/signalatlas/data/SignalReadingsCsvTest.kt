@@ -1,4 +1,4 @@
-package com.example.signallogger.data
+package com.applify.signalatlas.data
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

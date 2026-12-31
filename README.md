@@ -15,7 +15,7 @@
 
 **Signal Atlas** provides clear, objective insights into mobile network coverage without compromising personal location privacy:
 - **Zero Centralized Tracking:** Completely decentralized and client-side. No user accounts, background tracking servers, or telemetry.
-- **Privacy-Preserving 5 km Quantization:** Raw GPS coordinates are never saved to storage. Readings snap to the center of an approximate 5 km area cell.
+- **Optional 5 km Quantization or Exact GPS:** Default mode snaps coordinates to the center of an approximate 5 km area cell; switching to Exact GPS in Settings saves exact coordinates locally and includes them in GeoJSON exports.
 - **Opt-In Foreground Logging:** Logging only operates when you explicitly activate it, rate-limited to at most one sample per minute with a rolling 2,000-reading circular buffer.
 - **Carrier Comparison:** Compare median signal strength (dBm) across carriers in your frequently visited locations (Home, Work, etc.).
 
@@ -27,7 +27,7 @@
 - Monitors active carrier, network generation (LTE, 5G NR, UMTS, GSM), signal level (0–4 bars), signal strength in dBm, and ASU.
 - Detects dual-SIM configurations, roaming state, and operator MCC/MNC codes.
 - Rate-limited logging: captures at most one sample per minute to conserve battery and storage.
-- Rolling retention: preserves the latest 2,000 readings in a local SQLite/Room database.
+- Rolling retention: preserves the latest 2,000 readings in local `SharedPreferences` JSON storage (respecting the configured retention period).
 
 ### 2. 5 km Area Cell Quantization & Named Areas
 - `AreaCellProvider.kt` quantizes latitude and longitude into ~5 km grid centroids before persisting.
@@ -79,7 +79,7 @@ signal-logger/
 
 ### Key Technologies
 - **Language:** Kotlin 2.x
-- **Target SDK:** 37 (Android 15+)
+- **Target SDK:** 37 (Android 17)
 - **Compile SDK:** 37
 - **Minimum SDK:** 26 (Android 8.0 Oreo)
 - **UI:** Jetpack Compose with Material Design 3

@@ -1,4 +1,4 @@
-package com.example.signallogger.data
+package com.applify.signalatlas.data
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
